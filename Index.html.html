@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jarvis</title>
+<style>
+:root{--o:#ff8a1f;--o2:#ffc07a;--bg:#07090d;--line:rgba(255,138,31,.35);--soft:rgba(255,138,31,.08);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--o2);font:16px/1.45 "Trebuchet MS",system-ui,sans-serif}
+body{display:flex;flex-direction:column;background:radial-gradient(circle at 50% 18%,#1b1005 0,var(--bg) 60%)}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line)}
+header b{letter-spacing:.3em;color:var(--o);font-size:18px}
+header div{display:flex;gap:8px}
+button{font:inherit;color:var(--o);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:active{background:var(--o);color:#000}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--o2);outline-offset:2px}
+.core{position:relative;width:110px;height:110px;margin:12px auto 4px;flex:none}
+.core i{position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:var(--o);border-bottom-color:var(--o);animation:spin 6s linear infinite}
+.core i:nth-child(2){inset:12px;border-top-color:var(--o2);border-bottom-color:transparent;border-left-color:var(--o2);animation-duration:3.5s;animation-direction:reverse}
+.core i:nth-child(3){inset:26px;border-color:var(--line);border-top-color:var(--o);animation-duration:2s}
+.core em{position:absolute;inset:40px;border-radius:50%;background:var(--o);box-shadow:0 0 24px var(--o);animation:pulse 2.4s ease-in-out infinite}
+.core.busy i{animation-duration:1s}.core.busy em{animation-duration:.6s}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{50%{opacity:.45;transform:scale(.85)}}
+@media (prefers-reduced-motion:reduce){.core i,.core em{animation:none}}
+#st{text-align:center;font-size:13px;opacity:.7;margin-bottom:6px}
+#log{flex:1;overflow-y:auto;padding:8px 14px;display:flex;flex-direction:column;gap:10px}
+.m{max-width:88%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;white-space:pre-wrap;word-wrap:break-word}
+.u{align-self:flex-end;background:var(--soft)}
+.j{align-self:flex-start;border-left:3px solid var(--o)}
+.m small{display:block;margin-top:6px;opacity:.7;font-size:12px}
+.m a{color:var(--o)}
+form{display:flex;gap:8px;padding:10px 14px;border-top:1px solid var(--line)}
+input,textarea{font:inherit;color:var(--o2);background:#0d0f14;border:1px solid var(--line);border-radius:8px;padding:10px;width:100%}
+#q{flex:1}
+dialog{max-width:520px;width:92%;background:#0b0d12;color:var(--o2);border:1px solid var(--o);border-radius:12px;padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog h2{margin:0 0 10px;color:var(--o);font-size:18px}
+label{display:block;margin:10px 0 4px;font-size:14px}
+.f{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0}
+.f span{flex:1}
+</style>
+</head>
+<body>
+<header>
+  <b>JARVIS</b>
+  <div>
+    <button id="bv" title="Voce di Jarvis">Voce: sì</button>
+    <button id="bm">Memoria</button>
+    <button id="bs">Impostazioni</button>
+  </div>
+</header>
+<div class="core" id="core"><i></i><i></i><i></i><em></em></div>
+<div id="st">In attesa</div>
+<div id="log" aria-live="polite"></div>
+<form id="fm">
+  <button type="button" id="mic" aria-label="Parla">Mic</button>
+  <input id="q" autocomplete="off" placeholder="Scrivi o parla a Jarvis…">
+  <button type="submit">Invia</button>
+</form>
+
+<dialog id="ds">
+  <h2>Impostazioni</h2>
+  <label for="k">Chiave API di Gemini (resta solo su questo dispositivo)</label>
+  <input id="k" type="password" autocomplete="off">
+  <label for="n">Il tuo nome</label>
+  <input id="n">
+  <label for="md">Modello (cambialo se vedi l’errore 404)</label>
+  <input id="md">
+  <p style="display:flex;gap:8px;margin-top:14px"><button id="sv">Salva</button><button id="sx">Chiudi</button></p>
+</dialog>
+
+<dialog id="dm">
+  <h2>Cosa ricordo di te</h2>
+  <div id="fl"></div>
+  <label for="nf">Aggiungi un ricordo a mano</label>
+  <input id="nf" placeholder="Es. Ho una Alfa 147 del 2004">
+  <p style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button id="af">Aggiungi</button><button id="cl">Cancella tutto</button><button id="mx">Chiudi</button></p>
+</dialog>
+
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+function ld(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
+function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+var cfg=ld("j_cfg",{key:"",name:"Gianluca",model:"gemini-2.5-flash"});
+var facts=ld("j_facts",[]);
+var hist=ld("j_hist",[]);
+var voice=ld("j_voice",true);
+var busy=false;
+
+function add(role,text,srcs){
+  var d=document.createElement("div");d.className="m "+(role==="user"?"u":"j");
+  d.textContent=text;
+  if(srcs&&srcs.length){var s=document.createElement("small");s.appendChild(document.createTextNode("Fonti: "));
+    srcs.forEach(function(x,i){var a=document.createElement("a");a.href=x.uri;a.target="_blank";a.rel="noopener";a.textContent=x.title||("fonte "+(i+1));s.appendChild(a);if(i<srcs.length-1)s.appendChild(document.createTextNode(", "))});
+    d.appendChild(s)}
+  $("log").appendChild(d);$("log").scrollTop=$("log").scrollHeight;
+}
+function status(t,b){$("st").textContent=t;$("core").className="core"+(b?" busy":"")}
+function speak(t){
+  if(!voice||!window.speechSynthesis)return;
+  speechSynthesis.cancel();
+  var u=new SpeechSynthesisUtterance(t);u.lang="it-IT";speechSynthesis.speak(u);
+}
+function sysPrompt(){
+  var oggi=new Date().toLocaleString("it-IT",{dateStyle:"full",timeStyle:"short"});
+  return "Sei JARVIS, l’assistente personale di "+(cfg.name||"un utente")+", nello stile dell’assistente di Iron Man: cortese, efficiente, con un filo di ironia. Rispondi sempre in italiano, in modo breve e chiaro (massimo 6 frasi salvo richiesta diversa). "+
+  "Data e ora attuali: "+oggi+". Per notizie, prezzi e fatti recenti usa la ricerca web. "+
+  "MEMORIA: quando l’utente ti dice un fatto duraturo su di sé (preferenze, progetti, famiglia, abitudini), aggiungi alla fine della risposta il marcatore [[RICORDA: fatto breve]]. Non ripeterlo per cose già note. "+
+  "Cose che già sai dell’utente: "+(facts.length?facts.map(function(f){return "- "+f}).join("\n"):"nulla per ora")+".";
+}
+async function ask(text){
+  if(busy)return;
+  if(!cfg.key){add("j","Mi serve la chiave API: tocca Impostazioni e incollala.");$("ds").showModal();return}
+  busy=true;add("user",text);status("Sto ragionando…",true);
+  hist.push({role:"user",parts:[{text:text}]});
+  var body={systemInstruction:{parts:[{text:sysPrompt()}]},contents:hist.slice(-20),tools:[{google_search:{}}]};
+  try{
+    var r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(cfg.model)+":generateContent",
+      {method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":cfg.key},body:JSON.stringify(body)});
+    var j=await r.json();
+    if(!r.ok){throw new Error((j.error&&j.error.message)||("Errore "+r.status))}
+    var c=j.candidates&&j.candidates[0];
+    var t=c&&c.content&&c.content.parts?c.content.parts.map(function(p){return p.text||""}).join(""):"";
+    if(!t)t="Non ho ricevuto una risposta. Riprova tra poco.";
+    t=t.replace(/\[\[RICORDA:\s*([^\]]+?)\]\]/g,function(_,f){f=f.trim();if(facts.indexOf(f)<0){facts.push(f);sv("j_facts",facts)}return""}).trim();
+    var srcs=[];var g=c&&c.groundingMetadata&&c.groundingMetadata.groundingChunks;
+    if(g)g.slice(0,3).forEach(function(x){if(x.web)srcs.push(x.web)});
+    hist.push({role:"model",parts:[{text:t}]});hist=hist.slice(-40);sv("j_hist",hist);
+    add("j",t,srcs);speak(t);status("In attesa",false);
+  }catch(e){
+    hist.pop();
+    var m=String(e.message||e);
+    if(/API key|API_KEY|403|400/i.test(m)&&/key/i.test(m))m+=" Controlla la chiave in Impostazioni.";
+    add("j","Problema: "+m);status("Errore",false);
+  }
+  busy=false;
+}
+$("fm").addEventListener("submit",function(e){e.preventDefault();var v=$("q").value.trim();if(!v)return;$("q").value="";ask(v)});
+
+/* microfono */
+var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){$("mic").style.display="none"}else{
+  var rec=new SR();rec.lang="it-IT";rec.interimResults=false;
+  rec.onresult=function(e){ask(e.results[0][0].transcript)};
+  rec.onend=function(){if(!busy)status("In attesa",false)};
+  rec.onerror=function(){status("Microfono non disponibile",false)};
+  $("mic").onclick=function(){try{speechSynthesis.cancel();rec.start();status("Ti ascolto…",true)}catch(e){}};
+}
+/* voce on/off */
+function vl(){$("bv").textContent="Voce: "+(voice?"sì":"no")}
+$("bv").onclick=function(){voice=!voice;sv("j_voice",voice);vl();if(!voice&&window.speechSynthesis)speechSynthesis.cancel()};vl();
+/* impostazioni */
+$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("ds").showModal()};
+$("sx").onclick=function(){$("ds").close()};
+$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-2.5-flash"};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
+/* memoria */
+function rf(){
+  var b=$("fl");b.textContent="";
+  if(!facts.length){b.textContent="Ancora nulla. Dimmi qualcosa di te e lo ricorderò.";return}
+  facts.forEach(function(f,i){var d=document.createElement("div");d.className="f";var s=document.createElement("span");s.textContent=f;
+    var x=document.createElement("button");x.textContent="Elimina";x.onclick=function(){facts.splice(i,1);sv("j_facts",facts);rf()};
+    d.appendChild(s);d.appendChild(x);b.appendChild(d)});
+}
+$("bm").onclick=function(){rf();$("dm").showModal()};
+$("mx").onclick=function(){$("dm").close()};
+$("af").onclick=function(){var v=$("nf").value.trim();if(v){facts.push(v);sv("j_facts",facts);$("nf").value="";rf()}};
+$("cl").onclick=function(){if(confirm("Cancellare tutti i ricordi e la cronologia?")){facts=[];hist=[];sv("j_facts",facts);sv("j_hist",hist);$("log").textContent="";rf()}};
+/* avvio */
+add("j",cfg.key?("Buongiorno"+(cfg.name?", "+cfg.name:"")+". Tutti i sistemi sono operativi."):"Benvenuto. Per iniziare tocca Impostazioni e incolla la chiave API di Gemini.");
+})();
+</script>
+</body>
+</html>
