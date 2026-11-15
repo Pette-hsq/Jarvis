@@ -68,7 +68,6 @@ label{display:block;margin:10px 0 4px;font-size:14px}
   <input id="n">
   <label for="md">Modello (cambialo se vedi l’errore 404)</label>
   <input id="md">
-  <label><input id="se" type="checkbox" style="width:auto"> Usa la ricerca web (se il tuo piano la include)</label>
   <p style="display:flex;gap:8px;margin-top:14px"><button id="sv">Salva</button><button id="sx">Chiudi</button></p>
 </dialog>
 
@@ -108,65 +107,131 @@ function speak(t){
 function sysPrompt(){
   var oggi=new Date().toLocaleString("it-IT",{dateStyle:"full",timeStyle:"short"});
   return "Sei JARVIS, l’assistente personale di "+(cfg.name||"un utente")+", nello stile dell’assistente di Iron Man: cortese, efficiente, con un filo di ironia. Rispondi sempre in italiano, in modo breve e chiaro (massimo 6 frasi salvo richiesta diversa). "+
-  "Data e ora attuali: "+oggi+". Per notizie, prezzi e fatti recenti usa la ricerca web. "+
+  "Data e ora attuali: "+oggi+". Hai due strumenti: meteo (per il tempo in una città) e wikipedia (per fatti e spiegazioni). Usali quando servono. Non hai accesso a notizie dell’ultima ora né a prezzi in tempo reale: se te li chiedono, dillo con onestà. "+
   "MEMORIA: quando l’utente ti dice un fatto duraturo su di sé (preferenze, progetti, famiglia, abitudini), aggiungi alla fine della risposta il marcatore [[RICORDA: fatto breve]]. Non ripeterlo per cose già note. "+
   "Cose che già sai dell’utente: "+(facts.length?facts.map(function(f){return "- "+f}).join("\n"):"nulla per ora")+".";
+}
+var GURL=function(){return "https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(cfg.model)+":generateContent"};
+var sleep=function(ms){return new Promise(function(r){setTimeout(r,ms)})};
+var TOOLS=[{functionDeclarations:[
+ {name:"meteo",description:"Meteo attuale e previsioni dei prossimi 3 giorni per una città.",parameters:{type:"OBJECT",properties:{citta:{type:"STRING",description:"Nome della città"}},required:["citta"]}},
+ {name:"wikipedia",description:"Cerca un argomento su Wikipedia in italiano e restituisce un riassunto. Per fatti, persone, luoghi, concetti, storia, scienza.",parameters:{type:"OBJECT",properties:{argomento:{type:"STRING",description:"Argomento da cercare"}},required:["argomento"]}}
+]}];
+var WC={0:"sereno",1:"prevalentemente sereno",2:"parzialmente nuvoloso",3:"coperto",45:"nebbia",48:"nebbia con brina",51:"pioggerella",53:"pioggerella",55:"pioggerella intensa",61:"pioggia debole",63:"pioggia",65:"pioggia forte",71:"neve debole",73:"neve",75:"neve forte",80:"rovesci",81:"rovesci",82:"rovesci forti",95:"temporale",96:"temporale con grandine",99:"temporale con grandine"};
+async function runTool(n,a){
+  if(n==="meteo"){
+    var g=await (await fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name="+encodeURIComponent(a.citta))).json();
+    if(!g.results||!g.results.length)return{errore:"Città non trovata"};
+    var p=g.results[0];
+    var w=await (await fetch("https://api.open-meteo.com/v1/forecast?latitude="+p.latitude+"&longitude="+p.longitude+"&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3")).json();
+    return{luogo:p.name+(p.country?", "+p.country:""),adesso:{temperatura_C:w.current.temperature_2m,percepita_C:w.current.apparent_temperature,vento_kmh:w.current.wind_speed_10m,cielo:WC[w.current.weather_code]||"n.d."},
+      prossimi_giorni:w.daily.time.map(function(d,i){return{data:d,min_C:w.daily.temperature_2m_min[i],max_C:w.daily.temperature_2m_max[i],probabilita_pioggia_pct:w.daily.precipitation_probability_max[i],cielo:WC[w.daily.weather_code[i]]||"n.d."}})};
+  }
+  if(n==="wikipedia"){
+    var x=await (await fetch("https://it.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exchars=1500&format=json&origin=*&gsrsearch="+encodeURIComponent(a.argomento))).json();
+    var pg=x.query&&x.query.pages;if(!pg)return{errore:"Nessun risultato"};
+    var k=Object.keys(pg)[0];return{titolo:pg[k].title,riassunto:pg[k].extract};
+  }
+  return{errore:"Strumento sconosciuto"};
+}
+async function gem(contents,withTools,sys){
+  var body={systemInstruction:{parts:[{text:sys||sysPrompt()}]},contents:contents};
+  if(withTools)body.tools=TOOLS;
+  for(var i=0;i<3;i++){
+    var r=await fetch(GURL(),{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":cfg.key},body:JSON.stringify(body)});
+    var j=await r.json();
+    if(r.ok)return j;
+    var m=(j.error&&j.error.message)||("Errore "+r.status);
+    if(i<2&&(r.status===503||r.status===500||/high demand|overloaded|unavailable/i.test(m))){status("Google è occupato, riprovo…",true);await sleep(2500*(i+1));continue}
+    throw new Error(m);
+  }
 }
 async function ask(text){
   if(busy)return;
   if(!cfg.key){add("j","Mi serve la chiave API: tocca Impostazioni e incollala.");$("ds").showModal();return}
   busy=true;add("user",text);status("Sto ragionando…",true);
   hist.push({role:"user",parts:[{text:text}]});
-  var used=cfg.search!==false,fell=false,j;
-  async function call(ws){
-    var body={systemInstruction:{parts:[{text:sysPrompt()}]},contents:hist.slice(-20)};
-    if(ws)body.tools=[{google_search:{}}];
-    var r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(cfg.model)+":generateContent",
-      {method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":cfg.key},body:JSON.stringify(body)});
-    var jj=await r.json();
-    if(!r.ok){throw new Error((jj.error&&jj.error.message)||("Errore "+r.status))}
-    return jj;
-  }
+  var contents=hist.slice(-20);
   try{
-    try{j=await call(used)}
-    catch(e){
-      if(used&&/quota|RESOURCE_EXHAUSTED|429|ground/i.test(String(e.message))){fell=true;j=await call(false)}
-      else throw e;
+    var j,c,parts,steps=0;
+    while(true){
+      j=await gem(contents,true);
+      c=j.candidates&&j.candidates[0];
+      parts=(c&&c.content&&c.content.parts)||[];
+      var calls=parts.filter(function(p){return p.functionCall});
+      if(!calls.length||steps>=3)break;
+      steps++;status("Consulto internet…",true);
+      contents=contents.concat([{role:"model",parts:parts}]);
+      var res=[];
+      for(var q=0;q<calls.length;q++){
+        var fc=calls[q].functionCall,out;
+        try{out=await runTool(fc.name,fc.args||{})}catch(e){out={errore:"Servizio non raggiungibile"}}
+        res.push({functionResponse:{name:fc.name,response:{risultato:out}}});
+      }
+      contents=contents.concat([{role:"user",parts:res}]);
     }
-    var c=j.candidates&&j.candidates[0];
-    var t=c&&c.content&&c.content.parts?c.content.parts.map(function(p){return p.text||""}).join(""):"";
+    var t=parts.map(function(p){return p.text||""}).join("");
     if(!t)t="Non ho ricevuto una risposta. Riprova tra poco.";
     t=t.replace(/\[\[RICORDA:\s*([^\]]+?)\]\]/g,function(_,f){f=f.trim();if(facts.indexOf(f)<0){facts.push(f);sv("j_facts",facts)}return""}).trim();
-    var srcs=[];var g=c&&c.groundingMetadata&&c.groundingMetadata.groundingChunks;
-    if(g)g.slice(0,3).forEach(function(x){if(x.web)srcs.push(x.web)});
     hist.push({role:"model",parts:[{text:t}]});hist=hist.slice(-40);sv("j_hist",hist);
-    if(fell)t+="\n\n(Ricerca web non disponibile con il piano gratuito: ho risposto senza.)";add("j",t,srcs);speak(t);status("In attesa",false);
+    add("j",t);speak(t);status("In attesa",false);
   }catch(e){
     hist.pop();
     var m=String(e.message||e);
-    if(/API key|API_KEY|403|400/i.test(m)&&/key/i.test(m))m+=" Controlla la chiave in Impostazioni.";
+    if(/API key|API_KEY/i.test(m))m+=" Controlla la chiave in Impostazioni.";
     add("j","Problema: "+m);status("Errore",false);
   }
   busy=false;
 }
 $("fm").addEventListener("submit",function(e){e.preventDefault();var v=$("q").value.trim();if(!v)return;$("q").value="";ask(v)});
 
-/* microfono */
-var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(!SR){$("mic").style.display="none"}else{
-  var rec=new SR();rec.lang="it-IT";rec.interimResults=false;
-  rec.onresult=function(e){ask(e.results[0][0].transcript)};
-  rec.onend=function(){if(!busy)status("In attesa",false)};
-  rec.onerror=function(){status("Microfono non disponibile",false)};
-  $("mic").onclick=function(){try{speechSynthesis.cancel();rec.start();status("Ti ascolto…",true)}catch(e){}};
+/* microfono: registro, converto in WAV e faccio trascrivere a Gemini */
+function wav(buf){
+  var src=buf.getChannelData(0),ratio=buf.sampleRate/16000,n=Math.floor(src.length/ratio),o=new DataView(new ArrayBuffer(44+n*2));
+  function s(p,t){for(var i=0;i<t.length;i++)o.setUint8(p+i,t.charCodeAt(i))}
+  s(0,"RIFF");o.setUint32(4,36+n*2,true);s(8,"WAVEfmt ");o.setUint32(16,16,true);o.setUint16(20,1,true);o.setUint16(22,1,true);o.setUint32(24,16000,true);o.setUint32(28,32000,true);o.setUint16(32,2,true);o.setUint16(34,16,true);s(36,"data");o.setUint32(40,n*2,true);
+  for(var i=0;i<n;i++){var v=Math.max(-1,Math.min(1,src[Math.floor(i*ratio)]));o.setInt16(44+i*2,v<0?v*32768:v*32767,true)}
+  var b=new Uint8Array(o.buffer),bin="";for(var k=0;k<b.length;k+=8192)bin+=String.fromCharCode.apply(null,b.subarray(k,k+8192));
+  return btoa(bin);
 }
+async function transcribe(blob){
+  var AC=window.AudioContext||window.webkitAudioContext,ac=new AC();
+  var ab=await ac.decodeAudioData(await blob.arrayBuffer());
+  try{ac.close()}catch(e){}
+  var j=await gem([{role:"user",parts:[{inlineData:{mimeType:"audio/wav",data:wav(ab)}},{text:"Trascrivi fedelmente questo audio in italiano. Rispondi solo con la trascrizione, senza altro testo."}]}],false,"Sei un sistema di trascrizione vocale. Restituisci solo il testo pronunciato.");
+  var c=j.candidates&&j.candidates[0];
+  return c&&c.content&&c.content.parts?c.content.parts.map(function(p){return p.text||""}).join("").trim():"";
+}
+var rc=null,chunks=[],stream=null;
+$("mic").onclick=async function(){
+  if(busy)return;
+  if(rc&&rc.state==="recording"){rc.stop();return}
+  if(!navigator.mediaDevices||!window.MediaRecorder){add("j","Questo browser non può registrare. Usa il microfono della tastiera.");return}
+  if(!cfg.key){add("j","Prima inserisci la chiave in Impostazioni.");return}
+  try{
+    if(window.speechSynthesis)speechSynthesis.cancel();
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    chunks=[];rc=new MediaRecorder(stream);
+    rc.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data)};
+    rc.onstop=async function(){
+      stream.getTracks().forEach(function(t){t.stop()});$("mic").textContent="Mic";
+      try{
+        status("Trascrivo…",true);
+        var tx=await transcribe(new Blob(chunks,{type:rc.mimeType||"audio/mp4"}));
+        if(!tx){status("Non ho sentito nulla",false);return}
+        status("In attesa",false);ask(tx);
+      }catch(e){add("j","Problema col microfono: "+String(e.message||e));status("Errore",false)}
+    };
+    rc.start();$("mic").textContent="Stop";status("Ti ascolto… tocca Stop quando hai finito",true);
+  }catch(e){add("j","Non riesco ad usare il microfono. Su iPhone controlla Impostazioni → Safari → Microfono, poi riprova.");status("Errore",false)}
+};
 /* voce on/off */
 function vl(){$("bv").textContent="Voce: "+(voice?"sì":"no")}
 $("bv").onclick=function(){voice=!voice;sv("j_voice",voice);vl();if(!voice&&window.speechSynthesis)speechSynthesis.cancel()};vl();
 /* impostazioni */
-$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("se").checked=cfg.search!==false;$("ds").showModal()};
+$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("ds").showModal()};
 $("sx").onclick=function(){$("ds").close()};
-$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash",search:$("se").checked};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
+$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash"};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
 /* memoria */
 function rf(){
   var b=$("fl");b.textContent="";
