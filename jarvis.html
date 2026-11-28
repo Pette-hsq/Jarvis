@@ -40,6 +40,16 @@ dialog h2{margin:0 0 10px;color:var(--o);font-size:18px}
 label{display:block;margin:10px 0 4px;font-size:14px}
 .f{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0}
 .f span{flex:1}
+header{flex-wrap:wrap;gap:8px}header button{padding:6px 10px;font-size:14px}
+#hud{position:relative;margin:10px 14px 0;padding:10px 14px;text-align:center;border:1px solid var(--line);background:linear-gradient(180deg,rgba(255,138,31,.10),rgba(255,138,31,0))}
+#hud::before,#hud::after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--o)}
+#hud::before{top:-2px;left:-2px;border-right:0;border-bottom:0}#hud::after{bottom:-2px;right:-2px;border-left:0;border-top:0}
+#clk{font:300 38px/1.1 "Courier New",monospace;letter-spacing:.12em;color:var(--o);text-shadow:0 0 14px rgba(255,138,31,.7)}
+#dt{font-size:13px;letter-spacing:.08em;text-transform:capitalize;opacity:.85}
+#chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:8px;font-size:12px}
+#chips span{border:1px solid var(--line);border-radius:20px;padding:2px 10px;background:var(--soft)}
+.btn{display:inline-block;padding:8px 12px;border:1px solid var(--o);border-radius:8px;color:var(--o);text-decoration:none;background:var(--soft)}
+.core{width:92px;height:92px;margin:10px auto 2px}.core em{inset:32px}.core i:nth-child(2){inset:10px}.core i:nth-child(3){inset:21px}
 </style>
 </head>
 <body>
@@ -47,10 +57,12 @@ label{display:block;margin:10px 0 4px;font-size:14px}
   <b>JARVIS</b>
   <div>
     <button id="bv" title="Voce di Jarvis">Voce: sì</button>
+    <button id="bp">Promemoria</button>
     <button id="bm">Memoria</button>
     <button id="bs">Impostazioni</button>
   </div>
 </header>
+<div id="hud"><div id="clk"></div><div id="dt"></div><div id="chips"><span id="bat"></span><span id="net"></span></div></div>
 <div class="core" id="core"><i></i><i></i><i></i><em></em></div>
 <div id="st">In attesa</div>
 <div id="log" aria-live="polite"></div>
@@ -68,7 +80,15 @@ label{display:block;margin:10px 0 4px;font-size:14px}
   <input id="n">
   <label for="md">Modello (cambialo se vedi l’errore 404)</label>
   <input id="md">
+  <label for="tk">Chiave Tavily per la ricerca web (facoltativa)</label>
+  <input id="tk" type="password" autocomplete="off">
   <p style="display:flex;gap:8px;margin-top:14px"><button id="sv">Salva</button><button id="sx">Chiudi</button></p>
+</dialog>
+
+<dialog id="dp">
+  <h2>Promemoria</h2>
+  <div id="pl"></div>
+  <p style="display:flex;gap:8px;margin-top:14px"><button id="px">Chiudi</button></p>
 </dialog>
 
 <dialog id="dm">
@@ -84,7 +104,7 @@ label{display:block;margin:10px 0 4px;font-size:14px}
 var $=function(i){return document.getElementById(i)};
 function ld(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
 function sv(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
-var cfg=ld("j_cfg",{key:"",name:"Gianluca",model:"gemini-3.8-flash"});
+var cfg=ld("j_cfg",{key:"",name:"Gianluca",model:"gemini-3.8-flash",tavily:""});
 var facts=ld("j_facts",[]);
 var hist=ld("j_hist",[]);
 var voice=ld("j_voice",true);
@@ -107,12 +127,23 @@ function speak(t){
 function sysPrompt(){
   var oggi=new Date().toLocaleString("it-IT",{dateStyle:"full",timeStyle:"short"});
   return "Sei JARVIS, l’assistente personale di "+(cfg.name||"un utente")+", nello stile dell’assistente di Iron Man: cortese, efficiente, con un filo di ironia. Rispondi sempre in italiano, in modo breve e chiaro (massimo 6 frasi salvo richiesta diversa). "+
-  "Data e ora attuali: "+oggi+". Hai due strumenti: meteo (per il tempo in una città) e wikipedia (per fatti e spiegazioni). Usali quando servono. Non hai accesso a notizie dell’ultima ora né a prezzi in tempo reale: se te li chiedono, dillo con onestà. "+
+  "Data e ora attuali: "+oggi+" (formato ISO locale: "+isoNow()+"). Strumenti: meteo (tempo in una città), wikipedia (fatti e spiegazioni), cerca_web (notizie, prezzi e informazioni aggiornate, se disponibile), promemoria (salva un promemoria con data e ora) e sveglia (imposta una sveglia). Usali quando servono: per i promemoria e le sveglie, se manca l’ora chiedila prima. Se cerca_web non è disponibile e ti chiedono notizie recenti o prezzi, dillo con onestà. Quando usi cerca_web, cita le fonti per nome. "+
   "MEMORIA: quando l’utente ti dice un fatto duraturo su di sé (preferenze, progetti, famiglia, abitudini), aggiungi alla fine della risposta il marcatore [[RICORDA: fatto breve]]. Non ripeterlo per cose già note. "+
   "Cose che già sai dell’utente: "+(facts.length?facts.map(function(f){return "- "+f}).join("\n"):"nulla per ora")+".";
 }
 var GURL=function(){return "https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(cfg.model)+":generateContent"};
 var sleep=function(ms){return new Promise(function(r){setTimeout(r,ms)})};
+function isoNow(){var d=new Date(),p=function(n){return String(n).padStart(2,"0")};return d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+" "+p(d.getHours())+":"+p(d.getMinutes())}
+var todos=ld("j_todo",[]),pend=[];
+function scUrl(name,text){return "shortcuts://run-shortcut?name="+encodeURIComponent(name)+"&input=text&text="+encodeURIComponent(text)}
+function act(label,url){var d=document.createElement("div");d.className="m j";var a=document.createElement("a");a.href=url;a.className="btn";a.textContent=label;d.appendChild(a);$("log").appendChild(d);$("log").scrollTop=$("log").scrollHeight}
+function getTools(){
+  var d=TOOLS[0].functionDeclarations.slice();
+  if(cfg.tavily)d.push({name:"cerca_web",description:"Cerca informazioni aggiornate su internet: notizie, prezzi, eventi recenti, qualsiasi cosa che richieda dati freschi.",parameters:{type:"OBJECT",properties:{domanda:{type:"STRING",description:"Domanda o ricerca, breve e specifica"}},required:["domanda"]}});
+  d.push({name:"promemoria",description:"Salva un promemoria con data e ora. Se l’utente non indica l’ora, chiedila prima di usare lo strumento.",parameters:{type:"OBJECT",properties:{testo:{type:"STRING",description:"Cosa ricordare"},quando:{type:"STRING",description:"Data e ora nel formato AAAA-MM-GG HH:MM, orario locale dell’utente"}},required:["testo","quando"]}});
+  d.push({name:"sveglia",description:"Imposta una sveglia sull’iPhone dell’utente.",parameters:{type:"OBJECT",properties:{ora:{type:"STRING",description:"Ora nel formato HH:MM, 24 ore"}},required:["ora"]}});
+  return [{functionDeclarations:d}];
+}
 var TOOLS=[{functionDeclarations:[
  {name:"meteo",description:"Meteo attuale e previsioni dei prossimi 3 giorni per una città.",parameters:{type:"OBJECT",properties:{citta:{type:"STRING",description:"Nome della città"}},required:["citta"]}},
  {name:"wikipedia",description:"Cerca un argomento su Wikipedia in italiano e restituisce un riassunto. Per fatti, persone, luoghi, concetti, storia, scienza.",parameters:{type:"OBJECT",properties:{argomento:{type:"STRING",description:"Argomento da cercare"}},required:["argomento"]}}
@@ -127,6 +158,23 @@ async function runTool(n,a){
     return{luogo:p.name+(p.country?", "+p.country:""),adesso:{temperatura_C:w.current.temperature_2m,percepita_C:w.current.apparent_temperature,vento_kmh:w.current.wind_speed_10m,cielo:WC[w.current.weather_code]||"n.d."},
       prossimi_giorni:w.daily.time.map(function(d,i){return{data:d,min_C:w.daily.temperature_2m_min[i],max_C:w.daily.temperature_2m_max[i],probabilita_pioggia_pct:w.daily.precipitation_probability_max[i],cielo:WC[w.daily.weather_code[i]]||"n.d."}})};
   }
+  if(n==="cerca_web"){
+    try{
+      var tr=await fetch("https://api.tavily.com/search",{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+cfg.tavily},body:JSON.stringify({query:a.domanda,max_results:4,include_answer:true,search_depth:"basic"})});
+      var td=await tr.json();
+      if(!tr.ok)return{errore:"Ricerca non riuscita ("+tr.status+"). Controlla la chiave Tavily."};
+      return{risposta_sintetica:td.answer||"",risultati:(td.results||[]).map(function(r){return{titolo:r.title,sito:r.url,estratto:String(r.content||"").slice(0,350)}})};
+    }catch(e){return{errore:"Non riesco a contattare il servizio di ricerca."}}
+  }
+  if(n==="promemoria"){
+    todos.push({t:a.testo,w:a.quando});sv("j_todo",todos);
+    pend.push(["Crea promemoria sull’iPhone: "+a.testo,scUrl("Jarvis Promemoria",a.testo+"\n"+a.quando)]);
+    return{salvato:true,nota:"Salvato nella lista Promemoria di Jarvis. Sotto la tua risposta comparirà un pulsante: l’utente deve toccarlo per creare il promemoria con avviso nell’app Promemoria dell’iPhone. Diglielo in una frase."};
+  }
+  if(n==="sveglia"){
+    pend.push(["Imposta sveglia alle "+a.ora,scUrl("Jarvis Sveglia",a.ora)]);
+    return{pronta:true,nota:"Sotto la tua risposta comparirà un pulsante: l’utente deve toccarlo per impostare la sveglia sull’iPhone. Diglielo in una frase."};
+  }
   if(n==="wikipedia"){
     var x=await (await fetch("https://it.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exchars=1500&format=json&origin=*&gsrsearch="+encodeURIComponent(a.argomento))).json();
     var pg=x.query&&x.query.pages;if(!pg)return{errore:"Nessun risultato"};
@@ -136,7 +184,7 @@ async function runTool(n,a){
 }
 async function gem(contents,withTools,sys){
   var body={systemInstruction:{parts:[{text:sys||sysPrompt()}]},contents:contents};
-  if(withTools)body.tools=TOOLS;
+  if(withTools)body.tools=getTools();
   for(var i=0;i<3;i++){
     var r=await fetch(GURL(),{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":cfg.key},body:JSON.stringify(body)});
     var j=await r.json();
@@ -149,7 +197,7 @@ async function gem(contents,withTools,sys){
 async function ask(text){
   if(busy)return;
   if(!cfg.key){add("j","Mi serve la chiave API: tocca Impostazioni e incollala.");$("ds").showModal();return}
-  busy=true;add("user",text);status("Sto ragionando…",true);
+  busy=true;pend=[];add("user",text);status("Sto ragionando…",true);
   hist.push({role:"user",parts:[{text:text}]});
   var contents=hist.slice(-20);
   try{
@@ -174,7 +222,7 @@ async function ask(text){
     if(!t)t="Non ho ricevuto una risposta. Riprova tra poco.";
     t=t.replace(/\[\[RICORDA:\s*([^\]]+?)\]\]/g,function(_,f){f=f.trim();if(facts.indexOf(f)<0){facts.push(f);sv("j_facts",facts)}return""}).trim();
     hist.push({role:"model",parts:[{text:t}]});hist=hist.slice(-40);sv("j_hist",hist);
-    add("j",t);speak(t);status("In attesa",false);
+    add("j",t);pend.forEach(function(x){act(x[0],x[1])});pend=[];speak(t);status("In attesa",false);
   }catch(e){
     hist.pop();
     var m=String(e.message||e);
@@ -229,9 +277,9 @@ $("mic").onclick=async function(){
 function vl(){$("bv").textContent="Voce: "+(voice?"sì":"no")}
 $("bv").onclick=function(){voice=!voice;sv("j_voice",voice);vl();if(!voice&&window.speechSynthesis)speechSynthesis.cancel()};vl();
 /* impostazioni */
-$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("ds").showModal()};
+$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("tk").value=cfg.tavily||"";$("ds").showModal()};
 $("sx").onclick=function(){$("ds").close()};
-$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash"};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
+$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash",tavily:$("tk").value.trim()};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
 /* memoria */
 function rf(){
   var b=$("fl");b.textContent="";
@@ -244,6 +292,29 @@ $("bm").onclick=function(){rf();$("dm").showModal()};
 $("mx").onclick=function(){$("dm").close()};
 $("af").onclick=function(){var v=$("nf").value.trim();if(v){facts.push(v);sv("j_facts",facts);$("nf").value="";rf()}};
 $("cl").onclick=function(){if(confirm("Cancellare tutti i ricordi e la cronologia?")){facts=[];hist=[];sv("j_facts",facts);sv("j_hist",hist);$("log").textContent="";rf()}};
+/* HUD: ora, data, batteria, rete */
+(function(){
+  function tick(){var d=new Date();$("clk").textContent=d.toLocaleTimeString("it-IT");$("dt").textContent=d.toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long",year:"numeric"})}
+  tick();setInterval(tick,1000);
+  function net(){$("net").textContent="Rete: "+(navigator.onLine?"online":"offline")}
+  net();addEventListener("online",net);addEventListener("offline",net);
+  if(navigator.getBattery){navigator.getBattery().then(function(b){function u(){$("bat").textContent="Batteria: "+Math.round(b.level*100)+"%"+(b.charging?" (in carica)":"")}u();b.addEventListener("levelchange",u);b.addEventListener("chargingchange",u)})}
+  else{$("bat").textContent="Batteria: non leggibile su iPhone"}
+})();
+/* lista promemoria */
+function rp(){
+  var b=$("pl");b.textContent="";
+  if(!todos.length){b.textContent="Nessun promemoria. Chiedi a Jarvis: “Ricordami di…”.";return}
+  todos.forEach(function(x,i){
+    var d=document.createElement("div");d.className="f";d.style.flexWrap="wrap";
+    var s=document.createElement("span");s.textContent=x.t+" ("+x.w+")";
+    var a=document.createElement("a");a.className="btn";a.href=scUrl("Jarvis Promemoria",x.t+"\n"+x.w);a.textContent="Invia all’iPhone";
+    var e=document.createElement("button");e.textContent="Elimina";e.onclick=function(){todos.splice(i,1);sv("j_todo",todos);rp()};
+    d.appendChild(s);d.appendChild(a);d.appendChild(e);b.appendChild(d);
+  });
+}
+$("bp").onclick=function(){rp();$("dp").showModal()};
+$("px").onclick=function(){$("dp").close()};
 /* avvio */
 add("j",cfg.key?("Buongiorno"+(cfg.name?", "+cfg.name:"")+". Tutti i sistemi sono operativi."):"Benvenuto. Per iniziare tocca Impostazioni e incolla la chiave API di Gemini.");
 })();
