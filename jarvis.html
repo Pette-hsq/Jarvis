@@ -50,9 +50,21 @@ header{flex-wrap:wrap;gap:8px}header button{padding:6px 10px;font-size:14px}
 #chips span{border:1px solid var(--line);border-radius:20px;padding:2px 10px;background:var(--soft)}
 .btn{display:inline-block;padding:8px 12px;border:1px solid var(--o);border-radius:8px;color:var(--o);text-decoration:none;background:var(--soft)}
 .core{width:92px;height:92px;margin:10px auto 2px}.core em{inset:32px}.core i:nth-child(2){inset:10px}.core i:nth-child(3){inset:21px}
+body{background:linear-gradient(rgba(255,138,31,.04) 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,rgba(255,138,31,.04) 1px,transparent 1px) 0 0/40px 40px,radial-gradient(circle at 50% 18%,#1b1005 0,var(--bg) 60%)}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:5;background:repeating-linear-gradient(0deg,rgba(255,138,31,.04) 0 1px,transparent 1px 3px)}
+.core{transition:filter .3s}.core.talk{filter:drop-shadow(0 0 14px rgba(255,138,31,.7))}
+.core.talk em{animation:talk .4s ease-in-out infinite alternate}
+.core.talk i:nth-child(3){animation-duration:.9s}
+@keyframes talk{from{transform:scale(.8);box-shadow:0 0 12px var(--o)}to{transform:scale(1.3);box-shadow:0 0 46px var(--o)}}
+#boot{position:fixed;inset:0;z-index:50;background:#05060a;display:flex;flex-direction:column;justify-content:center;padding:28px;font:14px/1.9 "Courier New",monospace;color:var(--o);transition:opacity .7s;cursor:pointer}
+#boot.out{opacity:0;pointer-events:none}
+#boot pre{margin:0;font:inherit;white-space:pre-wrap}
+#bt{margin-top:18px;opacity:0;transition:opacity .5s;letter-spacing:.2em;text-shadow:0 0 10px var(--o)}
+@media (prefers-reduced-motion:reduce){.core.talk em{animation:none}}
 </style>
 </head>
 <body>
+<div id="boot"><pre id="bl"></pre><div id="bt">&gt; TOCCA PER INIZIARE</div></div>
 <header>
   <b>JARVIS</b>
   <div>
@@ -88,6 +100,9 @@ header{flex-wrap:wrap;gap:8px}header button{padding:6px 10px;font-size:14px}
   <input id="vr" type="range" min="0.7" max="1.3" step="0.05">
   <label for="vp">Tono (più basso = più profondo)</label>
   <input id="vp" type="range" min="0.6" max="1.2" step="0.05">
+  <label><input id="vg" type="checkbox" style="width:auto"> Voce naturale di Gemini (ha un limite giornaliero)</label>
+  <label for="vgn">Voce Gemini</label>
+  <select id="vgn" style="width:100%;font:inherit;color:var(--o2);background:#0d0f14;border:1px solid var(--line);border-radius:8px;padding:10px"><option>Charon</option><option>Orus</option><option>Fenrir</option><option>Puck</option><option>Kore</option><option>Aoede</option></select>
   <p><button type="button" id="vt">Prova la voce</button></p>
   <p style="display:flex;gap:8px;margin-top:14px"><button id="sv">Salva</button><button id="sx">Chiudi</button></p>
 </dialog>
@@ -125,7 +140,9 @@ function add(role,text,srcs){
     d.appendChild(s)}
   $("log").appendChild(d);$("log").scrollTop=$("log").scrollHeight;
 }
-function status(t,b){$("st").textContent=t;$("core").className="core"+(b?" busy":"")}
+var talking=false;
+function setTalk(b){talking=b;$("core").classList.toggle("talk",b)}
+function status(t,b){$("st").textContent=t;$("core").className="core"+(b?" busy":"")+(talking?" talk":"")}
 function say(t,o){
   if(!window.speechSynthesis)return;
   o=o||{};speechSynthesis.cancel();
@@ -134,9 +151,26 @@ function say(t,o){
   var vv=speechSynthesis.getVoices().filter(function(v){return nm&&v.name===nm})[0];
   if(vv)u.voice=vv;
   u.rate=o.rate||cfg.vrate||1;u.pitch=o.pitch||cfg.vpitch||1;
+  u.onstart=function(){setTalk(true)};u.onend=u.onerror=function(){setTalk(false)};
   speechSynthesis.speak(u);
 }
-function speak(t){if(voice)say(t)}
+var actx=null,curSrc=null;
+function unlock(){try{var AC=window.AudioContext||window.webkitAudioContext;if(!actx)actx=new AC();if(actx.state==="suspended")actx.resume();var b=actx.createBuffer(1,1,22050),q=actx.createBufferSource();q.buffer=b;q.connect(actx.destination);q.start(0)}catch(e){}}
+async function speakGem(t,name){
+  var r=await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-tts-preview:generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":cfg.key},body:JSON.stringify({contents:[{parts:[{text:"Dì con tono calmo e sicuro: "+t.slice(0,700)}]}],generationConfig:{responseModalities:["AUDIO"],speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:name||"Charon"}}}}})});
+  var j=await r.json();if(!r.ok)throw new Error("tts");
+  var pt=j.candidates[0].content.parts.filter(function(x){return x.inlineData})[0];if(!pt)throw new Error("tts");
+  var bin=atob(pt.inlineData.data),n=bin.length>>1,f=new Float32Array(n);
+  for(var i=0;i<n;i++){var v=bin.charCodeAt(2*i)|(bin.charCodeAt(2*i+1)<<8);if(v>=32768)v-=65536;f[i]=v/32768}
+  unlock();var b=actx.createBuffer(1,n,24000);b.copyToChannel(f,0);
+  if(curSrc){try{curSrc.stop()}catch(e){}}
+  var q=actx.createBufferSource();q.buffer=b;q.connect(actx.destination);q.onended=function(){if(curSrc===q)setTalk(false)};q.start();curSrc=q;setTalk(true);
+}
+function speak(t){
+  if(!voice)return;
+  if(cfg.vgem&&cfg.key){speakGem(t,cfg.vgname).catch(function(){say(t)});return}
+  say(t);
+}
 function fillVoices(){
   var sel=$("vc");if(!sel||!window.speechSynthesis)return;
   var vs=speechSynthesis.getVoices().filter(function(v){return /^it/i.test(v.lang)});
@@ -253,7 +287,7 @@ async function ask(text){
   }
   busy=false;
 }
-$("fm").addEventListener("submit",function(e){e.preventDefault();var v=$("q").value.trim();if(!v)return;$("q").value="";ask(v)});
+$("fm").addEventListener("submit",function(e){e.preventDefault();unlock();var v=$("q").value.trim();if(!v)return;$("q").value="";ask(v)});
 
 /* microfono: registro, converto in WAV e faccio trascrivere a Gemini */
 function wav(buf){
@@ -274,6 +308,7 @@ async function transcribe(blob){
 }
 var rc=null,chunks=[],stream=null;
 $("mic").onclick=async function(){
+  unlock();
   if(busy)return;
   if(rc&&rc.state==="recording"){rc.stop();return}
   if(!navigator.mediaDevices||!window.MediaRecorder){add("j","Questo browser non può registrare. Usa il microfono della tastiera.");return}
@@ -297,11 +332,11 @@ $("mic").onclick=async function(){
 };
 /* voce on/off */
 function vl(){$("bv").textContent="Voce: "+(voice?"sì":"no")}
-$("bv").onclick=function(){voice=!voice;sv("j_voice",voice);vl();if(!voice&&window.speechSynthesis)speechSynthesis.cancel()};vl();
+$("bv").onclick=function(){voice=!voice;sv("j_voice",voice);vl();if(!voice&&window.speechSynthesis)speechSynthesis.cancel();if(!voice){setTalk(false);if(curSrc){try{curSrc.stop()}catch(e){}}}};vl();
 /* impostazioni */
-$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("tk").value=cfg.tavily||"";fillVoices();$("vr").value=cfg.vrate||1;$("vp").value=cfg.vpitch||1;$("ds").showModal()};
+$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("tk").value=cfg.tavily||"";fillVoices();$("vg").checked=!!cfg.vgem;$("vgn").value=cfg.vgname||"Charon";$("vr").value=cfg.vrate||1;$("vp").value=cfg.vpitch||1;$("ds").showModal()};
 $("sx").onclick=function(){$("ds").close()};
-$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash",tavily:$("tk").value.trim(),vname:$("vc").value,vrate:parseFloat($("vr").value),vpitch:parseFloat($("vp").value)};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
+$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash",tavily:$("tk").value.trim(),vname:$("vc").value,vrate:parseFloat($("vr").value),vpitch:parseFloat($("vp").value),vgem:$("vg").checked,vgname:$("vgn").value};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
 /* memoria */
 function rf(){
   var b=$("fl");b.textContent="";
@@ -337,9 +372,26 @@ function rp(){
 }
 $("bp").onclick=function(){rp();$("dp").showModal()};
 $("px").onclick=function(){$("dp").close()};
-$("vt").onclick=function(){say("Buongiorno, sono Jarvis. Tutti i sistemi sono operativi.",{name:$("vc").value,rate:parseFloat($("vr").value),pitch:parseFloat($("vp").value)})};
+$("vt").onclick=function(){
+  unlock();var t="Buongiorno, sono Jarvis. Tutti i sistemi sono operativi.";
+  if($("vg").checked&&cfg.key){speakGem(t,$("vgn").value).catch(function(){add("j","La voce di Gemini non è disponibile ora (limite raggiunto o servizio occupato). Uso la voce dell’iPhone.");say(t,{name:$("vc").value,rate:parseFloat($("vr").value),pitch:parseFloat($("vp").value)})})}
+  else say(t,{name:$("vc").value,rate:parseFloat($("vr").value),pitch:parseFloat($("vp").value)});
+};
+/* avvio da film */
+function greet(){
+  var h=new Date().getHours(),sal=h<12?"Buongiorno":h<18?"Buon pomeriggio":"Buonasera";
+  if(!cfg.key){add("j","Benvenuto. Per iniziare tocca Impostazioni e incolla la chiave API di Gemini.");return}
+  var t=sal+(cfg.name?", "+cfg.name:"")+". Tutti i sistemi sono operativi.";
+  add("j",t);speak(t);
+}
+(function(){
+  var lines=["JARVIS · AVVIO SISTEMI","","Interfaccia ........... OK","Memoria ............... "+facts.length+" ricordi","Rete .................. "+(navigator.onLine?"OK":"OFFLINE"),"Voce .................. "+(voice?"ATTIVA":"SILENZIOSA"),"Cervello .............. "+(cfg.key?"COLLEGATO":"CHIAVE MANCANTE"),"","Tutti i sistemi sono operativi."];
+  var i=0,bl=$("bl");
+  function next(){if(i<lines.length){bl.textContent+=lines[i++]+"\n";setTimeout(next,360)}else{$("bt").style.opacity=1}}
+  next();
+  $("boot").addEventListener("click",function(){unlock();$("boot").classList.add("out");greet()},{once:true});
+})();
 /* avvio */
-add("j",cfg.key?("Buongiorno"+(cfg.name?", "+cfg.name:"")+". Tutti i sistemi sono operativi."):"Benvenuto. Per iniziare tocca Impostazioni e incolla la chiave API di Gemini.");
 })();
 </script>
 </body>
