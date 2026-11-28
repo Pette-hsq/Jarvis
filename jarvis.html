@@ -82,6 +82,13 @@ header{flex-wrap:wrap;gap:8px}header button{padding:6px 10px;font-size:14px}
   <input id="md">
   <label for="tk">Chiave Tavily per la ricerca web (facoltativa)</label>
   <input id="tk" type="password" autocomplete="off">
+  <label for="vc">Voce di Jarvis</label>
+  <select id="vc" style="width:100%;font:inherit;color:var(--o2);background:#0d0f14;border:1px solid var(--line);border-radius:8px;padding:10px"></select>
+  <label for="vr">Velocità</label>
+  <input id="vr" type="range" min="0.7" max="1.3" step="0.05">
+  <label for="vp">Tono (più basso = più profondo)</label>
+  <input id="vp" type="range" min="0.6" max="1.2" step="0.05">
+  <p><button type="button" id="vt">Prova la voce</button></p>
   <p style="display:flex;gap:8px;margin-top:14px"><button id="sv">Salva</button><button id="sx">Chiudi</button></p>
 </dialog>
 
@@ -119,11 +126,26 @@ function add(role,text,srcs){
   $("log").appendChild(d);$("log").scrollTop=$("log").scrollHeight;
 }
 function status(t,b){$("st").textContent=t;$("core").className="core"+(b?" busy":"")}
-function speak(t){
-  if(!voice||!window.speechSynthesis)return;
-  speechSynthesis.cancel();
-  var u=new SpeechSynthesisUtterance(t);u.lang="it-IT";speechSynthesis.speak(u);
+function say(t,o){
+  if(!window.speechSynthesis)return;
+  o=o||{};speechSynthesis.cancel();
+  var u=new SpeechSynthesisUtterance(t);u.lang="it-IT";
+  var nm=o.name!==undefined?o.name:cfg.vname;
+  var vv=speechSynthesis.getVoices().filter(function(v){return nm&&v.name===nm})[0];
+  if(vv)u.voice=vv;
+  u.rate=o.rate||cfg.vrate||1;u.pitch=o.pitch||cfg.vpitch||1;
+  speechSynthesis.speak(u);
 }
+function speak(t){if(voice)say(t)}
+function fillVoices(){
+  var sel=$("vc");if(!sel||!window.speechSynthesis)return;
+  var vs=speechSynthesis.getVoices().filter(function(v){return /^it/i.test(v.lang)});
+  sel.textContent="";
+  var d=document.createElement("option");d.value="";d.textContent="Predefinita";sel.appendChild(d);
+  vs.forEach(function(v){var o=document.createElement("option");o.value=v.name;o.textContent=v.name;sel.appendChild(o)});
+  sel.value=cfg.vname||"";
+}
+if(window.speechSynthesis){speechSynthesis.onvoiceschanged=fillVoices}
 function sysPrompt(){
   var oggi=new Date().toLocaleString("it-IT",{dateStyle:"full",timeStyle:"short"});
   return "Sei JARVIS, l’assistente personale di "+(cfg.name||"un utente")+", nello stile dell’assistente di Iron Man: cortese, efficiente, con un filo di ironia. Rispondi sempre in italiano, in modo breve e chiaro (massimo 6 frasi salvo richiesta diversa). "+
@@ -277,9 +299,9 @@ $("mic").onclick=async function(){
 function vl(){$("bv").textContent="Voce: "+(voice?"sì":"no")}
 $("bv").onclick=function(){voice=!voice;sv("j_voice",voice);vl();if(!voice&&window.speechSynthesis)speechSynthesis.cancel()};vl();
 /* impostazioni */
-$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("tk").value=cfg.tavily||"";$("ds").showModal()};
+$("bs").onclick=function(){$("k").value=cfg.key;$("n").value=cfg.name;$("md").value=cfg.model;$("tk").value=cfg.tavily||"";fillVoices();$("vr").value=cfg.vrate||1;$("vp").value=cfg.vpitch||1;$("ds").showModal()};
 $("sx").onclick=function(){$("ds").close()};
-$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash",tavily:$("tk").value.trim()};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
+$("sv").onclick=function(){cfg={key:$("k").value.trim(),name:$("n").value.trim(),model:$("md").value.trim()||"gemini-3.8-flash",tavily:$("tk").value.trim(),vname:$("vc").value,vrate:parseFloat($("vr").value),vpitch:parseFloat($("vp").value)};sv("j_cfg",cfg);$("ds").close();add("j","Impostazioni salvate. Sono pronto.")};
 /* memoria */
 function rf(){
   var b=$("fl");b.textContent="";
@@ -315,6 +337,7 @@ function rp(){
 }
 $("bp").onclick=function(){rp();$("dp").showModal()};
 $("px").onclick=function(){$("dp").close()};
+$("vt").onclick=function(){say("Buongiorno, sono Jarvis. Tutti i sistemi sono operativi.",{name:$("vc").value,rate:parseFloat($("vr").value),pitch:parseFloat($("vp").value)})};
 /* avvio */
 add("j",cfg.key?("Buongiorno"+(cfg.name?", "+cfg.name:"")+". Tutti i sistemi sono operativi."):"Benvenuto. Per iniziare tocca Impostazioni e incolla la chiave API di Gemini.");
 })();
